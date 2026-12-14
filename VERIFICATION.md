@@ -1,4 +1,11 @@
-# ATMOS v2 verification
+# ATMOS verification
+
+## v3.0 — December 13, 2026
+
+See [RELEASE.md](RELEASE.md) for the full list. Checked on Linux with Node 22 and headless Chrome. Automated tests: 28 passed. Browser workflows: 14 groups passed, offline fixture. Layout: 36 combinations passed. Axe-core: 0 violations on six pages. Screenshots at 1440, 768 and 390 px, plus 3440 px for the Today and Planner pages, were visually inspected. Live Open-Meteo data could not be reached from the build machine. Confirm it on the Vercel preview: search a city, check that the Today page loads with a **LIVE** chip, and save a plan.
+
+The sections below record the v2 baseline.
+
 
 For the October 27 clarity update and verified public deployment (22 tests, six build assets), see [RELEASE.md](RELEASE.md). The evidence below records the original October 26 baseline.
 

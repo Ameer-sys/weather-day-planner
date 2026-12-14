@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeForecast, hoursForDay, assess, bestWindows, compareForecasts, localTime, selectHours, completeWindow } from '../weather.js';
+import { normalizeForecast, hoursForDay, assess, bestWindows, bestDays, upcomingHours, compareForecasts, localTime, selectHours, completeWindow } from '../weather.js';
 
 const hour = (changes={}) => ({hour:10,time:'2026-10-29T10:00',rain:0,amount:0,temp:15,wind:10,gust:15,weather:0,...changes});
 test('missing measurements never mean dry weather or a GO recommendation',()=>{
@@ -58,4 +58,32 @@ test('change detection only compares complete matching windows',()=>{
   assert.deepEqual(compareForecasts(old,next,watch),{oldPeak:10,newPeak:30});
   next.hourly.precipitation_probability[12]=null;
   assert.equal(compareForecasts(old,next,watch),null);
+});
+
+test('activity profiles: cycling is stricter on wind, running on heat, beach days need warmth',()=>{
+  assert.equal(assess([hour({gust:32})],'Picnic').status,'go');
+  assert.equal(assess([hour({gust:32})],'Cycling').status,'caution');
+  assert.equal(assess([hour({gust:52})],'Cycling').status,'no-go');
+  assert.equal(assess([hour({temp:26,feels:29})],'Running').factor,'heat');
+  assert.equal(assess([hour({temp:26,feels:29})],'Picnic').status,'go');
+  assert.equal(assess([hour({temp:16})],'Beach day').factor,'cool');
+});
+test('hikes that run after dark get a caution; other plans do not',()=>{
+  assert.equal(assess([hour({isDay:0})],'Hiking').factor,'dark');
+  assert.equal(assess([hour({isDay:0})],'Picnic').status,'go');
+});
+test('best days ranks every forecast day for the same hours; upcoming hours start at the current hour',()=>{
+  const f=normalizeForecast(raw('2026-10-29T04:00:00Z',49));
+  const days=bestDays(f,'Picnic',10,13);
+  assert.deepEqual(days.map(d=>d.date),['2026-10-29','2026-10-30','2026-10-31']);
+  assert.ok(days.slice(0,2).every(d=>d.status!=='unknown'));
+  assert.equal(days[2].status,'unknown');
+  const next=upcomingHours(f,'2026-10-29T21:40',5);
+  assert.deepEqual(next.map(h=>h.time),['2026-10-29T21:00','2026-10-29T22:00','2026-10-29T23:00','2026-10-30T00:00','2026-10-30T01:00']);
+});
+test('a GOOD window always ranks above a CAUTION window with a similar score',()=>{
+  const hours=[8,9,10,11,12,13].map(h=>hour({hour:h,time:`2026-10-29T${String(h).padStart(2,'0')}:00`,gust:h<11?36:15,rain:h<11?0:30}));
+  const ranked=bestWindows(hours,'Picnic',3);
+  assert.equal(ranked[0].status,'go');
+  assert.equal(ranked.at(-1).status,'caution');
 });

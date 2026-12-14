@@ -23,7 +23,7 @@ test('upstream failures return useful errors without leaked internals',async()=>
 test('cache preserves original fetch timestamp and expires',async()=>{
  let time=1000000,calls=0;
  const forecast={timezone:'America/Toronto',hourly:{time:['2026-10-29T10:00'],precipitation_probability:[0],precipitation:[0],temperature_2m:[10],wind_speed_10m:[10],wind_gusts_10m:[15],weather_code:[0]},daily:{time:['2026-10-29']}};
- await withServer({now:()=>time,fetchImpl:async()=>{calls++;return Response.json(forecast)}},async base=>{
+ await withServer({now:()=>time,fetchImpl:async url=>{if(String(url).includes('air-quality'))throw Error('air quality offline');calls++;return Response.json(forecast)}},async base=>{
   const url=base+'/api/forecast?lat=43&lon=-79',a=await (await fetch(url)).json();time+=60000;
   const b=await (await fetch(url)).json();assert.equal(b.fetchedAt,a.fetchedAt);assert.equal(b.cached,true);assert.equal(calls,1);
   time+=300000;const c=await (await fetch(url)).json();assert.notEqual(c.fetchedAt,a.fetchedAt);assert.equal(calls,2);
@@ -54,4 +54,19 @@ test('AI rejects oversized and malformed bodies without a paid request',()=>with
 }));
 test('AI provider errors do not disclose credentials or provider internals',()=>withServer({env:{OPENAI_API_KEY:'test-only'},fetchImpl:async()=>Response.json({error:{message:'private upstream detail'}},{status:401})},async base=>{
  const r=await fetch(base+'/api/advice',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(context)});assert.equal(r.status,502);assert.doesNotMatch(await r.text(),/private upstream|test-only/);
+}));
+
+test('air quality is attached when available and never blocks the forecast',async()=>{
+ const forecast={timezone:'America/Toronto',hourly:{time:['2026-10-29T10:00'],precipitation_probability:[0],precipitation:[0],temperature_2m:[10],wind_speed_10m:[10],wind_gusts_10m:[15],weather_code:[0]},daily:{time:['2026-10-29']}};
+ await withServer({fetchImpl:async url=>String(url).includes('air-quality')?Response.json({current:{us_aqi:42,european_aqi:20,pm2_5:6.5}}):Response.json(forecast)},async base=>{
+  const data=await (await fetch(base+'/api/forecast?lat=43&lon=-79')).json();
+  assert.deepEqual(data.airQuality,{usAqi:42,europeanAqi:20,pm25:6.5});
+ });
+ await withServer({fetchImpl:async url=>{if(String(url).includes('air-quality'))return new Response('',{status:500});return Response.json(forecast)}},async base=>{
+  const r=await fetch(base+'/api/forecast?lat=43&lon=-79');assert.equal(r.status,200);assert.equal((await r.json()).airQuality,null);
+ });
+});
+test('install files are public and geolocation is allowed only for this site',()=>withServer({},async base=>{
+ for(const file of ['/manifest.webmanifest','/sw.js','/icon-192.png','/icon-512.png'])assert.equal((await fetch(base+file)).status,200,file);
+ assert.match((await fetch(base)).headers.get('permissions-policy'),/geolocation=\(self\)/);
 }));

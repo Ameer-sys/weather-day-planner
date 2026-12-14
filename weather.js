@@ -23,7 +23,7 @@ export function normalizeForecast(raw) {
   // Provider daily buckets use a fixed offset. Recompute aggregates by actual local date.
   const dates=[...new Set(h.time.map(t=>t.slice(0,10)))];
   const daily={time:dates};
-  for(const key of ['temperature_2m_max','temperature_2m_min','precipitation_probability_max','precipitation_sum','weather_code','wind_speed_10m_max']) daily[key]=[];
+  for(const key of ['temperature_2m_max','temperature_2m_min','precipitation_probability_max','precipitation_sum','weather_code','wind_speed_10m_max','wind_gusts_10m_max','uv_index_max']) daily[key]=[];
   daily.sunrise=dates.map(d=>raw.daily.sunrise?.map(t=>localTime(t,f.timezone)).find(t=>t?.startsWith(d))??null);
   daily.sunset=dates.map(d=>raw.daily.sunset?.map(t=>localTime(t,f.timezone)).find(t=>t?.startsWith(d))??null);
   for(const d of dates){
@@ -35,14 +35,26 @@ export function normalizeForecast(raw) {
     daily.precipitation_sum.push(aggregate('amount',v=>v.reduce((a,b)=>a+b,0)));
     daily.weather_code.push(aggregate('weather',v=>Math.max(...v)));
     daily.wind_speed_10m_max.push(aggregate('wind',v=>Math.max(...v)));
+    daily.wind_gusts_10m_max.push(aggregate('gust',v=>Math.max(...v)));
+    daily.uv_index_max.push(rows.some(r=>r.uv!==null)?Math.max(...rows.filter(r=>r.uv!==null).map(r=>r.uv)):null);
   }
   f.daily=daily;
   f.intervalConvention='Hourly precipitation and gusts cover the hour starting at the displayed time; temperature and weather code are instantaneous.';
   return f;
 }
+export function hourRow(forecast,i){
+  const h=forecast.hourly,t=h.time[i];
+  return {time:t,epoch:h.epoch?.[i],offset:h.offset?.[i]||'',hour:Number(t.slice(11,13)),rain:numeric(h.precipitation_probability?.[i]),amount:numeric(h.precipitation?.[i]),temp:numeric(h.temperature_2m?.[i]),wind:numeric(h.wind_speed_10m?.[i]),gust:numeric(h.wind_gusts_10m?.[i]),weather:numeric(h.weather_code?.[i]),feels:numeric(h.apparent_temperature?.[i]),uv:numeric(h.uv_index?.[i]),dir:numeric(h.wind_direction_10m?.[i]),isDay:numeric(h.is_day?.[i]),humidity:numeric(h.relative_humidity_2m?.[i]),cloud:numeric(h.cloud_cover?.[i]),visibility:numeric(h.visibility?.[i])};
+}
 export function hoursForDay(forecast,day){
-  const h=forecast?.hourly;
-  return (h?.time||[]).flatMap((t,i)=>t.startsWith(day)?[{time:t,epoch:h.epoch?.[i],offset:h.offset?.[i]||'',hour:Number(t.slice(11,13)),rain:numeric(h.precipitation_probability?.[i]),amount:numeric(h.precipitation?.[i]),temp:numeric(h.temperature_2m?.[i]),wind:numeric(h.wind_speed_10m?.[i]),gust:numeric(h.wind_gusts_10m?.[i]),weather:numeric(h.weather_code?.[i])}]:[]);
+  const times=forecast?.hourly?.time||[];
+  return times.flatMap((t,i)=>t.startsWith(day)?[hourRow(forecast,i)]:[]);
+}
+// The next `count` hours starting with the hour that contains `nowLocal` (YYYY-MM-DDTHH:MM, location time).
+export function upcomingHours(forecast,nowLocal,count=24){
+  const times=forecast?.hourly?.time||[],key=nowLocal.slice(0,13);
+  let start=times.findIndex(t=>t.slice(0,13)>=key);if(start<0)return [];
+  return times.slice(start,start+count).map((_,k)=>hourRow(forecast,start+k));
 }
 export const selectHours=(hours,start,end)=>hours.filter(h=>h.hour>=start&&h.hour<end);
 export function completeWindow(hours,start,end){
@@ -54,23 +66,56 @@ export function completeWindow(hours,start,end){
   }else if(selected.length!==end-start||selected.some((h,i)=>h.hour!==start+i))return [];
   return selected;
 }
+// Activity profiles tune the shared rules. Unknown activities fall back to the general rules.
+export const ACTIVITIES={
+  'Waterfall hike & picnic':{hike:true},
+  'Hiking':{hike:true},
+  'Picnic':{},
+  'Cycling':{windCaution:30,windNoGo:50},
+  'Running':{heatCaution:27},
+  'Dog walk':{heatCaution:27},
+  'Photography':{},
+  'Beach day':{coolCaution:20,sun:true},
+  'Golf':{windCaution:40},
+  'Gardening':{},
+  'Outdoor event':{},
+};
+export const ACTIVITY_NAMES=Object.keys(ACTIVITIES);
+export const profileFor=activity=>ACTIVITIES[activity]||(/hik(e|ing)|waterfall|trail/i.test(activity)?{hike:true}:{});
 export function assess(hours,activity='Picnic'){
-  const unknown={status:'unknown',score:null,maxRain:null,avgRain:null,total:null,maxWind:null,thunder:false,reason:'Complete forecast data is unavailable for this window.'};
+  const unknown={status:'unknown',score:null,maxRain:null,avgRain:null,total:null,maxWind:null,thunder:false,factor:null,reason:'Complete forecast data is unavailable for this window.'};
   if(!hours.length||hours.some(x=>['rain','amount','temp','wind','gust','weather'].some(k=>numeric(x[k])===null)))return unknown;
-  const maxRain=Math.max(...hours.map(x=>x.rain)),avgRain=hours.reduce((s,x)=>s+x.rain,0)/hours.length,total=hours.reduce((s,x)=>s+x.amount,0),maxWind=Math.max(...hours.map(x=>Math.max(x.gust,x.wind))),thunder=hours.some(x=>x.weather>=95),isHike=/hik(e|ing)|waterfall/i.test(activity),freezing=hours.some(x=>x.temp<=0),snow=hours.some(x=>(x.weather>=71&&x.weather<=77)||(x.weather>=85&&x.weather<=86)),extreme=hours.some(x=>x.temp>=35||x.temp<=-15);
-  const score=Math.round(Math.max(4,Math.min(100,100-avgRain*.5-maxRain*.17-total*6-Math.max(0,maxWind-20)*.8-(isHike?8:0)-(thunder?45:0)-(freezing||snow?20:0)-(extreme?30:0))));
-  let status='go';if(thunder||maxWind>=60||total>=7||maxRain>=90||(isHike&&total>=4)||extreme)status='no-go';else if(maxRain>=55||total>=2||maxWind>=35||(isHike&&maxRain>=42)||freezing||snow)status='caution';
-  const reason=thunder?'Thunderstorms are forecast. Avoid exposed trails.':extreme?'Extreme temperatures make this plan unsuitable.':maxWind>=60?`Wind gusts may reach ${Math.round(maxWind)} km/h.`:freezing||snow?'Freezing or snowy conditions may make surfaces slippery.':maxRain>=55?`Precipitation probability reaches ${maxRain}% during the selected window.`:total>=2?`${total.toFixed(1)} mm of precipitation forecast during your selected hours.`:maxWind>=35?`Wind gusts may reach ${Math.round(maxWind)} km/h.`:isHike&&maxRain>=42?'A wet trail could be slippery near waterfalls.':'Relatively favourable conditions in the selected window.';
-  return {status,score,maxRain,avgRain,total,maxWind,thunder,reason};
+  const p=profileFor(activity),windCaution=p.windCaution??35,windNoGo=p.windNoGo??60,heatCaution=p.heatCaution??32;
+  const feels=x=>numeric(x.feels)??x.temp;
+  const maxRain=Math.max(...hours.map(x=>x.rain)),avgRain=hours.reduce((s,x)=>s+x.rain,0)/hours.length,total=hours.reduce((s,x)=>s+x.amount,0),maxWind=Math.max(...hours.map(x=>Math.max(x.gust,x.wind))),thunder=hours.some(x=>x.weather>=95),isHike=!!p.hike,freezing=hours.some(x=>x.temp<=0),snow=hours.some(x=>(x.weather>=71&&x.weather<=77)||(x.weather>=85&&x.weather<=86)),extreme=hours.some(x=>x.temp>=35||x.temp<=-15);
+  const maxFeels=Math.max(...hours.map(feels)),maxTemp=Math.max(...hours.map(x=>x.temp));
+  const heat=!extreme&&maxFeels>=heatCaution,cool=!!p.coolCaution&&maxTemp<p.coolCaution;
+  const darkHours=hours.filter(x=>x.isDay===0).length,dark=darkHours>0&&isHike;
+  const uvMax=hours.some(x=>numeric(x.uv)!==null)?Math.max(...hours.filter(x=>numeric(x.uv)!==null).map(x=>x.uv)):null;
+  const score=Math.round(Math.max(4,Math.min(100,100-avgRain*.5-maxRain*.17-total*6-Math.max(0,maxWind-(windCaution-15))*.8-(isHike?8:0)-(thunder?45:0)-(freezing||snow?20:0)-(extreme?30:0)-(heat?12:0)-(cool?15:0)-(dark?10:0))));
+  let status='go';if(thunder||maxWind>=windNoGo||total>=7||maxRain>=90||(isHike&&total>=4)||extreme)status='no-go';else if(maxRain>=55||total>=2||maxWind>=windCaution||(isHike&&maxRain>=42)||freezing||snow||heat||cool||dark)status='caution';
+  const factor=thunder?'thunder':extreme?'extreme':maxWind>=windNoGo?'wind':freezing||snow?'ice':maxRain>=55?'rain':total>=2?'amount':maxWind>=windCaution?'wind':heat?'heat':cool?'cool':dark?'dark':isHike&&maxRain>=42?'wet-trail':'fair';
+  const reason={thunder:'Thunderstorms are forecast. Avoid exposed trails.',extreme:'Extreme temperatures make this plan unsuitable.',wind:`Wind gusts may reach ${Math.round(maxWind)} km/h.`,ice:'Freezing or snowy conditions may make surfaces slippery.',rain:`Precipitation probability reaches ${maxRain}% during the selected window.`,amount:`${total.toFixed(1)} mm of precipitation forecast during your selected hours.`,heat:`It may feel like ${Math.round(maxFeels)}°C.`,cool:`Highs near ${Math.round(maxTemp)}°C are cool for this activity.`,dark:'Part of this plan is after dark.','wet-trail':'A wet trail could be slippery near waterfalls.',fair:'Relatively favourable conditions in the selected window.'}[factor];
+  return {status,score,maxRain,avgRain,total,maxWind,thunder,factor,reason,maxFeels,maxTemp,uvMax,darkHours};
 }
-export function bestWindows(hours,activity,n=3){
+// Rank by status first, so a 'go' window always beats a 'caution' one, then by score.
+const statusRank={go:0,caution:1,'no-go':2,unknown:3};
+export const byQuality=(a,b)=>statusRank[a.status]-statusRank[b.status]||(b.score??-1)-(a.score??-1)||(a.start??0)-(b.start??0);
+export function bestWindows(hours,activity,n=3,from=8,to=20){
   const out=[];
-  for(let start=8;start<=20-n;start++){
+  for(let start=from;start<=to-n;start++){
     const slice=selectHours(hours,start,start+n);
     if(slice.length!==n||slice.some((h,i)=>h.hour!==start+i||(i&&h.epoch&&h.epoch-slice[i-1].epoch!==3600)))continue;
     const a=assess(slice,activity);if(a.status!=='unknown')out.push({...a,start,end:start+n});
   }
-  return out.sort((a,b)=>b.score-a.score||a.start-b.start);
+  return out.sort(byQuality);
+}
+// Rank every forecast day for the same activity and hours ("When should I go?").
+export function bestDays(forecast,activity,start,end){
+  return (forecast?.daily?.time||[]).map(date=>{
+    const hours=completeWindow(hoursForDay(forecast,date),start,end);
+    return {date,...(hours.length?assess(hours,activity):assess([],activity))};
+  });
 }
 export function compareForecasts(oldData,newData,watch){
   const a=completeWindow(hoursForDay(oldData,watch.date),watch.start,watch.end),b=completeWindow(hoursForDay(newData,watch.date),watch.start,watch.end);

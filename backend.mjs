@@ -5,11 +5,13 @@ import path from 'node:path';
 import { normalizeForecast } from './weather.js';
 
 const ROOT=path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC=new Map([['/','index.html'],['/index.html','index.html'],['/app.js','app.js'],['/weather.js','weather.js'],['/guidance.js','guidance.js'],['/styles.css','styles.css'],['/favicon.svg','assets/favicon.svg']]);
-const MIME={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml'};
+// Explicit allowlist: the same list is copied to dist/ by scripts/build.mjs.
+export const PUBLIC_FILES=[['/','index.html'],['/index.html','index.html'],['/app.js','app.js'],['/weather.js','weather.js'],['/guidance.js','guidance.js'],['/styles.css','styles.css'],['/favicon.svg','assets/favicon.svg'],['/manifest.webmanifest','manifest.webmanifest'],['/sw.js','sw.js'],['/icon-192.png','assets/icon-192.png'],['/icon-512.png','assets/icon-512.png'],['/icon-maskable.png','assets/icon-maskable.png'],['/apple-touch-icon.png','assets/apple-touch-icon.png']];
+const PUBLIC=new Map(PUBLIC_FILES);
+const MIME={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
 export const securityHeaders={
  'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','x-frame-options':'DENY',
- 'permissions-policy':'camera=(), microphone=(), geolocation=()',
+ 'permissions-policy':'camera=(), microphone=(), geolocation=(self)',
  'content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 };
 function json(res,status,data){res.writeHead(status,{...securityHeaders,'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(data));}
@@ -39,10 +41,15 @@ export function createHandler({fetchImpl=globalThis.fetch,env=process.env,now=Da
     const lat=url.searchParams.get('lat'),lon=url.searchParams.get('lon');
     if(!lat?.trim()||!lon?.trim()||!Number.isFinite(Number(lat))||!Number.isFinite(Number(lon))||Math.abs(Number(lat))>90||Math.abs(Number(lon))>180)return json(res,400,{error:'Valid latitude and longitude are required.'});
     const api=new URL('https://api.open-meteo.com/v1/forecast');
-    const params={latitude:Number(lat),longitude:Number(lon),current:'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,cloud_cover,is_day',hourly:'temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,relative_humidity_2m,cloud_cover,visibility',daily:'temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,weather_code,wind_speed_10m_max',timezone:'auto',timeformat:'unixtime',forecast_days:16};
+    const params={latitude:Number(lat),longitude:Number(lon),current:'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,pressure_msl,is_day',hourly:'temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,relative_humidity_2m,cloud_cover,visibility,uv_index,is_day',daily:'temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,weather_code,wind_speed_10m_max',timezone:'auto',timeformat:'unixtime',forecast_days:16};
     for(const [k,v] of Object.entries(params))api.searchParams.set(k,v);
-    const result=await upstream(api.toString());
-    return json(res,200,{forecast:normalizeForecast(result.data),fetchedAt:new Date(result.at).toISOString(),cached:result.cached});
+    // Air quality is optional: a failure there never blocks the forecast.
+    const aq=new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
+    for(const [k,v] of Object.entries({latitude:Number(lat),longitude:Number(lon),current:'us_aqi,european_aqi,pm2_5',timezone:'auto'}))aq.searchParams.set(k,v);
+    const [result,air]=await Promise.all([upstream(api.toString()),upstream(aq.toString(),900000).catch(()=>null)]);
+    const c=air?.data?.current,num=v=>typeof v==='number'&&Number.isFinite(v)?v:null;
+    const airQuality=c&&(num(c.us_aqi)!==null||num(c.european_aqi)!==null)?{usAqi:num(c.us_aqi),europeanAqi:num(c.european_aqi),pm25:num(c.pm2_5)}:null;
+    return json(res,200,{forecast:normalizeForecast(result.data),airQuality,fetchedAt:new Date(result.at).toISOString(),cached:result.cached});
    }
    if(route==='/api/search'){
     if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
@@ -85,7 +92,7 @@ export function createHandler({fetchImpl=globalThis.fetch,env=process.env,now=Da
    const file=PUBLIC.get(decoded);
    if(!file)return json(res,/\.(?:env|git)|server\.mjs|package\.json|test\//i.test(decoded)?403:404,{error:'Not found.'});
    const data=await readFile(path.join(ROOT,file));
-   res.writeHead(200,{...securityHeaders,'content-type':MIME[path.extname(file)],'cache-control':'no-cache'});res.end(req.method==='HEAD'?undefined:data);
+   res.writeHead(200,{...securityHeaders,'content-type':MIME[path.extname(file)],'cache-control':'no-cache',...(file==='sw.js'?{'service-worker-allowed':'/'}:{})});res.end(req.method==='HEAD'?undefined:data);
   }catch(error){json(res,error.status||502,{error:error.status?error.message:'Service temporarily unavailable. Please retry.'});}
  };
 }

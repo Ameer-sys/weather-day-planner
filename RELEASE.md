@@ -1,34 +1,38 @@
-# ATMOS 2.1 release
+# ATMOS 3.0 release
 
-## User-facing changes
+ATMOS 3.0 makes the dashboard easier for everyday users, adds the forecast detail people expect from a weather app, and turns the planner into a tool that tells you *when* to go. The navy and electric-blue identity and the animated weather artwork are unchanged.
 
-- Button: **Ask OpenAI for deeper insight** → **Ask ATMOS Intelligence**.
-- Panel subheading: **Context-aware weather guidance** → **Simple weather guidance for your plan**.
-- Removed **RULE-BASED ANALYSIS**, **RULE-BASED FALLBACK**, provider branding and technical service errors from the panel.
-- Replaced the API-key disclaimer with **Weather conditions can change, so check again before you go.**
-- Guidance now separates a prominent recommendation, one short reason, a highlighted best time and practical precautions. Unsuitable weather never receives a reassuring best-time suggestion.
-- The unavailable-service response is **Your forecast guidance is ready above.** Existing forecast-based advice stays visible.
-- Planner configuration became **Your plan**; ranked windows became **Best three-hour options**. Alerts and settings descriptions use short, direct language. Offline/stale messages explain that weather could not be loaded/updated and ask the user to retry, without showing backend errors.
+## Fixed
 
-## Local verification
+- **The app opened on a past date.** Version 2 always started on a hard-coded plan (Oct 29, 2026), so after that day every new visitor saw "Unavailable", "No chart data" and "Try another day". ATMOS now opens on today. It remembers your last plan, moves past dates forward to today, and drops the seeded example plan.
+- Ranking now puts status first, so a **Good** window or day always beats a **Caution** one with a similar score.
+- The guidance wording ("best three hours on this day") no longer says "today" for other days.
+- Search keyboard support, a combobox role for screen readers, a focusable hour strip and correct heading order. Axe reports no violations on any page, including colour contrast.
 
-- `npm run check`: passed.
-- `npm test`: 22 tests passed.
-- `npm run build`: passed; six public browser assets.
-- `npm run test:browser`: all 12 workflow groups passed, including real Hamilton weather/search, no-key guidance, missing/stale states, watchlists, timezone/race handling and all six pages at desktop/tablet/mobile sizes.
-- Updated panel screenshots at 1440px and 390px were visually reviewed. Existing animations and reduced-motion behavior remain.
-- Public paid AI remains disabled. Optional local paid-provider success/failure paths are mocked in tests; no paid call was made.
+## New
 
-## Publishing
+- **Use my location**, favourite places, and recent places in the search box.
+- **Today:** a conditions panel (wind direction and gusts, humidity, UV, air quality, sunrise, sunset and daylight, pressure, visibility), the next 24 hours with icons, a 10-day list with temperature bars, and a welcome card for first-time visitors.
+- **Forecast:** temperature (with feels-like) and wind (with gusts) charts beside chance of rain and rain amount, night shading, a day summary and a richer hourly table.
+- **Plan an outing:** any start and end hour, quick date chips, an hour-by-hour view of your plan, **best days** across the whole forecast, best three-hour windows you can apply with one click, share links and **Add to calendar (.ics)**.
+- **Activity rules:** cycling (wind), running and dog walks (heat), beach days (warmth), golf (wind), and hikes after dark. Precautions now cover heat, UV, ice, darkness and headwinds.
+- **Saved plans:** live status and score, Open, Calendar and Remove buttons, and a separate past-plans list with one-click clearing.
+- **Settings:** units for temperature, wind and rain (US visitors start with US units), a plain explanation of how plans are rated, keyboard shortcuts and a two-step reset.
+- **Installable app:** web manifest, icons and a network-first service worker. The last forecast shows instantly on the next visit and stays labelled until refreshed.
+- Plain language throughout: "Command Centre", "Operations", "WX" and the placeholder avatar are gone. The optional AI button only appears where AI can actually run (locally).
 
-- Public source: https://github.com/Ameer-sys/weather-day-planner
-- Live website: https://weather-day-planner.vercel.app
-- Staging preview: https://weather-day-planner-bcpxilxh8-ameer-sys-projects.vercel.app (Vercel authentication may be required).
-- Application revision: `c4e2a4f0fe00de70f7b814fe1344cd9a59294efd`. GitHub Actions passed for this revision.
-- Both deployments returned real Hamilton search results and a Toronto-timezone forecast with 24 hourly intervals on October 29, 2026.
-- All 12 browser workflow groups also passed against the public production URL, with no JavaScript page errors. Production desktop and mobile Intelligence screenshots were visually reviewed.
-- Anonymous production requests confirmed paid advice is disabled (503), invalid coordinates are rejected (400), and environment/Git/server files are unavailable (404). All four JavaScript/CSS application modules matched local source exactly.
-- The first Vercel deployment was assigned to production despite requesting preview. A separate staging deployment was then built and its page, weather and search responses verified. This release record preserves that ordering rather than claiming a preview-first initial launch.
-- No credentials were detected in the 37 initially staged files. Secrets and Vercel metadata remain ignored; `.env.example` contains placeholders only.
-- The final test rerun required approved localhost access because the sandbox returned `EACCES`; all 22 tests passed with that access. A Vercel error/fatal log scan over the verification period found no matching logs. Continuous uptime monitoring is not configured.
-- No GitHub Pages configuration, custom-domain purchase or paid AI call was made. `weatherdayplanner.com` remains a future preference only.
+## Under the hood
+
+- `/api/forecast` also requests apparent temperature, UV, wind direction, day/night and pressure, plus optional air quality, which never blocks the forecast.
+- `PUBLIC_FILES` in `backend.mjs` is the single allowlist for both the local server and the build.
+- `Permissions-Policy` allows geolocation for this site only (`geolocation=(self)`).
+- Browser checks now run offline against `test/fixtures/fake-open-meteo.mjs` by default, so they are deterministic and need no network.
+
+## Verification (December 13, 2026)
+
+- `npm run check` and `npm run build` (12 public assets) passed.
+- `npm test`: 28 passed, 0 failed, including new tests for activity rules, darkness, best days, upcoming hours, status-first ranking, air quality and install files.
+- `npm run test:browser`: 14 workflow groups passed with no page errors (headless Chrome, offline fixture).
+- `npm run test:layout`: 36 page and width combinations passed (390 to 3440 px).
+- Axe-core found 0 violations across all six pages.
+- **Not verified here:** real Open-Meteo responses (this build machine cannot reach open-meteo.com), real devices, Safari/Firefox, actual geolocation prompts and OS notifications. Check these on the Vercel preview before promoting it to production.

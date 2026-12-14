@@ -27,13 +27,15 @@ The requested public repository is `Ameer-sys/weather-day-planner`. The product 
 
 Import the repository into your intended Vercel account/project. Use the repository root and Framework Preset **Other**. `vercel.json` specifies `npm run build` and output directory `dist`. Choose Node 22 or later. No weather API key or OpenAI key is required for the weather dashboard.
 
-Only six explicit public assets are copied to `dist`. Root `api/*.mjs` functions reuse `backend.mjs` for forecast, geocoding and optional advice. Server source and environment files are never included in the public build. These adapters use Vercel's documented [Node request/response interface](https://vercel.com/docs/functions/runtimes/node-js).
+Only the explicit public allowlist in `backend.mjs` (`PUBLIC_FILES`: page, scripts, styles, icons, web manifest and service worker) is copied to `dist`. Root `api/*.mjs` functions reuse `backend.mjs` for forecast, geocoding and optional advice. Server source and environment files are never included in the public build. These adapters use Vercel's documented [Node request/response interface](https://vercel.com/docs/functions/runtimes/node-js).
 
 Before releasing the same source revision to production, verify the preview:
 
 - `/api/forecast?lat=43.2557&lon=-79.8711` returns a Toronto-timezone forecast, including the requested date if still within range.
 - `/api/search?q=Hamilton` returns Hamilton, Ontario.
-- All six pages, saved plans and mobile navigation work.
+- All six pages, saved plans, share links, calendar export and mobile navigation work.
+- “Use my location” asks for permission (the `Permissions-Policy` header allows geolocation for this site only).
+- The app can be installed (manifest and service worker load without errors in DevTools → Application).
 - `/.env`, `/.git/config`, `/backend.mjs` and `/server.mjs` are not publicly served.
 - `/api/advice` returns 503 with the rule-based fallback on a hosted deployment.
 

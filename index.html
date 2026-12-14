@@ -2,16 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#061124" />
-  <meta name="description" content="ATMOS — Your Weather &amp; Outdoor Planning Dashboard. Check the forecast, compare times, and plan your next outing." />
-  <title>ATMOS — Your Weather &amp; Outdoor Planning Dashboard</title>
+  <meta name="description" content="ATMOS — see the weather, find the best time and plan your next outing. Free, no account needed." />
+  <meta property="og:title" content="ATMOS — Weather &amp; Outing Planner" />
+  <meta property="og:description" content="See the weather, find the best time and plan your next outing." />
+  <meta property="og:image" content="/icon-512.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>ATMOS — Weather &amp; Outing Planner</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to weather content</a>
-  <div id="app"><div class="boot" role="status">INITIALIZING ATMOS WEATHER INTELLIGENCE<span class="bootdots">...</span></div></div>
+  <div id="app"><div class="boot" role="status">LOADING YOUR WEATHER<span class="bootdots">...</span></div></div>
   <noscript>ATMOS needs JavaScript to display live weather and your saved plans.</noscript>
   <script type="module" src="/app.js"></script>
 </body>
